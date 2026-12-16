@@ -25,9 +25,6 @@ import com.fatorius.duinocoinminer.services.MinerBackgroundService;
 import com.fatorius.duinocoinminer.services.MiningConfig;
 import com.fatorius.duinocoinminer.tcp.MiningNode;
 import com.fatorius.duinocoinminer.tcp.NodeProvider;
-import com.google.android.gms.ads.AdRequest;
-import com.google.android.gms.ads.AdView;
-import com.google.android.gms.ads.MobileAds;
 
 import org.json.JSONException;
 
@@ -254,14 +251,6 @@ public class MiningActivity extends AppCompatActivity { //implements UIThreadMet
                 }
             }
         };
-
-        MobileAds.initialize(this, initializationStatus -> {
-        });
-
-        AdView mAdView = findViewById(R.id.mining_ad_view);
-
-        AdRequest adRequest = new AdRequest.Builder().build();
-        mAdView.loadAd(adRequest);
 
         // Registered before mining starts, so the service's first messages (such as its node) arrive.
         registerReceiver(broadcastReceiver, new IntentFilter(COMMUNICATION_ACTION));

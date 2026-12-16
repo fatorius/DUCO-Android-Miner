@@ -26,24 +26,22 @@
                 android:layout_height="wrap_content"
                 android:text="@string/happy_mining"
                 android:textSize="34sp"
-                app:layout_constraintBottom_toBottomOf="parent"
+                android:layout_marginTop="24dp"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintHorizontal_bias="0.497"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toTopOf="parent"
-                app:layout_constraintVertical_bias="0.023" />
+                app:layout_constraintTop_toTopOf="parent" />
 
             <LinearLayout
                 android:id="@+id/linearLayout2"
                 android:layout_width="280dp"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                app:layout_constraintBottom_toBottomOf="parent"
+                android:layout_marginTop="8dp"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintHorizontal_bias="0.496"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toTopOf="parent"
-                app:layout_constraintVertical_bias="0.25">
+                app:layout_constraintTop_toBottomOf="@+id/textView3">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -181,20 +179,6 @@
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toBottomOf="@+id/stopMiningButton"
                 app:layout_constraintVertical_bias="0.0" />
-
-            <!--ca-app-pub-9398795544358058/5734856999-->
-            <com.google.android.gms.ads.AdView
-                xmlns:ads="http://schemas.android.com/apk/res-auto"
-                android:id="@+id/mining_ad_view"
-                android:layout_width="409dp"
-                android:layout_height="99dp"
-                android:layout_marginTop="14dp"
-                app:layout_constraintBottom_toBottomOf="parent"
-                app:layout_constraintEnd_toEndOf="parent"
-                app:layout_constraintStart_toStartOf="parent"
-                ads:adSize="BANNER"
-                ads:adUnitId="ca-app-pub-3940256099942544/6300978111"
-                app:layout_constraintTop_toBottomOf="@+id/space" />
 
         </androidx.constraintlayout.widget.ConstraintLayout>
     </ScrollView>

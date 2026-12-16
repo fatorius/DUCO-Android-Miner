@@ -8,17 +8,15 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.RadioGroup;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
 import com.fatorius.duinocoinminer.R;
 import com.fatorius.duinocoinminer.infos.HardwareStats;
+import com.fatorius.duinocoinminer.infos.MinerInfo;
 
 public class InsertDataActivity extends AppCompatActivity {
-    static {
-        System.loadLibrary("cpuinfo");
-    }
-
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -35,7 +33,10 @@ public class InsertDataActivity extends AppCompatActivity {
         EditText miningKeyInput = findViewById(R.id.miningKeyInput);
         EditText miningThreadsInput = findViewById(R.id.miningThreadsInput);
 
-        miningThreadsInput.setHint("Mining threads (Max recommended: " + HardwareStats.getNumberOfCPUCores() + ")");
+        int maxMiningThreads = HardwareStats.getMaxMiningThreads();
+        miningThreadsInput.setHint("Mining threads (1–" + maxMiningThreads + ")");
+
+        RadioGroup difficultyInput = findViewById(R.id.difficultyInput);
 
         TextView intensityDisplay = findViewById(R.id.intensityDisplay);
 
@@ -50,14 +51,23 @@ public class InsertDataActivity extends AppCompatActivity {
                 return;
             }
 
-            String miningThreadsInputText = miningThreadsInput.getText().toString();
-            if (miningThreadsInputText.equals("")){
-                miningThreadsInputText = "4";
+            int miningThreads;
+            try {
+                miningThreads = HardwareStats.clampMiningThreads(Integer.parseInt(miningThreadsInput.getText().toString().strip()));
             }
+            catch (NumberFormatException e) {
+                // Blank or too large: use one thread per core, like the official PC miner.
+                miningThreads = maxMiningThreads;
+            }
+
+            String difficulty = difficultyInput.getCheckedRadioButtonId() == R.id.difficultyMedium
+                    ? MinerInfo.DIFFICULTY_MEDIUM
+                    : MinerInfo.DIFFICULTY_LOW;
 
             editor.putString("username_value", yourNameInputText);
             editor.putString("mining_key_value", miningKeyInput.getText().toString().strip());
-            editor.putInt("threads_value", Integer.parseInt(miningThreadsInputText));
+            editor.putInt("threads_value", miningThreads);
+            editor.putString("difficulty_value", difficulty);
             editor.putInt("mining_intensity_value", miningIntensityBar.getProgress());
             editor.putBoolean("isThereDataSaved", true);
 

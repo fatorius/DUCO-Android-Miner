@@ -1,13 +1,10 @@
 package com.fatorius.duinocoinminer.threads;
 
-import android.os.Build;
-
 import com.fatorius.duinocoinminer.algorithms.DUCOS1Hasher;
 import com.fatorius.duinocoinminer.infos.MinerInfo;
 import com.fatorius.duinocoinminer.tcp.Client;
 
 import java.io.IOException;
-import java.util.Objects;
 
 public class MiningThread implements Runnable{
     static{
@@ -16,96 +13,152 @@ public class MiningThread implements Runnable{
 
     public final static String MINING_THREAD_NAME_ID = "duinocoin_mining_thread";
 
-    String ip;
-    int port;
+    private static final String SEPARATOR = ",";
+    private static final String NO_MINING_KEY = "None";
 
-    int threadNo;
+    /** Wait after the node answers a job request with a message instead of a job. */
+    private static final long NODE_MESSAGE_DELAY_MS = 3_000;
+    /** Wait before reconnecting after a connection error. */
+    private static final long RECONNECT_DELAY_MS = 10_000;
 
-    Client tcpClient;
+    final String ip;
+    final int port;
 
-    String username;
-    String miningKey;
+    final int threadNo;
 
+    final String jobRequest;
+    final String shareSuffix;
 
-    DUCOS1Hasher hasher;
+    final DUCOS1Hasher hasher;
 
-    float miningEfficiency;
+    final float miningEfficiency;
 
-    ServiceCommunicationMethods service;
+    final ServiceCommunicationMethods service;
 
-    public MiningThread(String ip, int port, String username, String miningKey, float miningEfficiency, int threadNo, ServiceCommunicationMethods service) throws IOException {
+    public MiningThread(String ip, int port, String username, String miningKey, String difficulty, int minerId, float miningEfficiency, int threadNo, ServiceCommunicationMethods service) {
         this.ip = ip;
         this.port = port;
-        this.username = username;
         this.miningEfficiency = miningEfficiency;
-        this.miningKey = miningKey;
         this.service = service;
         this.threadNo = threadNo;
+
+        String key = (miningKey == null || miningKey.isEmpty()) ? NO_MINING_KEY : miningKey;
+
+        // JOB,<username>,<difficulty tier>,<mining key>
+        jobRequest = "JOB" + SEPARATOR + username + SEPARATOR + MinerInfo.sanitizeDifficulty(difficulty) + SEPARATOR + key;
+
+        // <nonce>,<hashrate>,<software>,<rig identifier>,,<miner id>
+        shareSuffix = SEPARATOR + MinerInfo.MINER_SOFTWARE
+                + SEPARATOR + MinerInfo.getRigIdentifier()
+                + SEPARATOR
+                + SEPARATOR + minerId;
 
         hasher = new DUCOS1Hasher();
     }
 
     @Override
     public void run() {
+        while (!Thread.currentThread().isInterrupted()) {
+            try (Client tcpClient = new Client(ip, port)) {
+                if (threadNo == 0){
+                    service.minerMessage(threadNo, "Connected, node version " + tcpClient.getServerVersion());
+                }
+
+                mine(tcpClient);
+            }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            catch (IOException | RuntimeException e) {
+                service.minerMessage(threadNo, "Connection error: " + e.getMessage() + ". Reconnecting in " + (RECONNECT_DELAY_MS / 1000) + "s");
+            }
+
+            if (!Thread.currentThread().isInterrupted() && !sleep(RECONNECT_DELAY_MS)){
+                return;
+            }
+        }
+    }
+
+    private void mine(Client tcpClient) throws IOException, InterruptedException {
+        while (!Thread.currentThread().isInterrupted()) {
+            tcpClient.send(jobRequest);
+
+            String jobResponse = tcpClient.readLine();
+            String[] job = jobResponse.split(SEPARATOR);
+
+            int difficulty = parseDifficulty(job);
+
+            if (difficulty <= 0){
+                // Not a job: the node sent a message instead (e.g. a wrong mining key).
+                service.minerMessage(threadNo, "Node message: " + (job.length > 1 ? job[1] : jobResponse));
+
+                if (!sleep(NODE_MESSAGE_DELAY_MS)){
+                    throw new InterruptedException();
+                }
+
+                continue;
+            }
+
+            String lastBlockHash = job[0];
+            String expectedHash = job[1];
+
+            int nonce = hasher.mine(lastBlockHash, expectedHash, difficulty, miningEfficiency);
+
+            if (Thread.currentThread().isInterrupted()){
+                return;
+            }
+
+            // If no nonce was found, send 0,0 like the official miner does, so the node moves on.
+            int submittedNonce = hasher.wasLastJobSolved() ? nonce : 0;
+            long hashrate = Math.round(hasher.getHashrate());
+            float timeElapsed = hasher.getTimeElapsed();
+
+            service.newShareSent();
+
+            tcpClient.send(submittedNonce + SEPARATOR + hashrate + shareSuffix);
+
+            String[] feedback = tcpClient.readLine().split(SEPARATOR, 2);
+
+            switch (feedback[0]) {
+                case "GOOD":
+                    service.newShareAccepted(threadNo, (int) hashrate, timeElapsed, submittedNonce, false);
+                    break;
+                case "BLOCK":
+                    service.newShareAccepted(threadNo, (int) hashrate, timeElapsed, submittedNonce, true);
+                    break;
+                case "BAD":
+                    service.newShareRejected(threadNo, feedback.length > 1 ? feedback[1] : "no reason given");
+                    break;
+                default:
+                    service.newShareRejected(threadNo, "unexpected reply: " + String.join(SEPARATOR, feedback));
+                    break;
+            }
+        }
+    }
+
+    /** Returns the job's difficulty, or -1 if the reply is not a job (last hash, expected hash, difficulty). */
+    private static int parseDifficulty(String[] job){
+        if (job.length != 3){
+            return -1;
+        }
+
         try {
-            String responseData;
-
-            try {
-                tcpClient = new Client(ip, port);
-            } catch (IOException e) {
-                throw new RuntimeException(e);
-            }
-
-            while (!Thread.currentThread().isInterrupted()) {
-                if (Objects.equals(miningKey, "")){
-                    tcpClient.send("JOB," + username + ",LOW");
-                }
-                else{
-                    tcpClient.send("JOB," + username + ",LOW,"+miningKey);
-                }
-
-                try {
-                    responseData = tcpClient.readLine();
-                } catch (IOException e) {
-                    throw new RuntimeException(e);
-                }
-
-                String[] values = responseData.split(",");
-
-                String lastBlockHash = values[0];
-                String expectedHash = values[1];
-
-                int difficulty = Integer.parseInt(values[2]);
-
-                int nonce = hasher.mine(lastBlockHash, expectedHash, difficulty, miningEfficiency);
-
-                float timeElapsed = hasher.getTimeElapsed();
-                float hashrate = hasher.getHashrate();
-
-                service.newShareSent();
-
-                tcpClient.send(nonce + "," + (int) hashrate + "," + MinerInfo.MINER_NAME + "," + Build.MODEL);
-
-                String shareResult;
-                try {
-                    shareResult = tcpClient.readLine();
-                } catch (IOException e) {
-                    throw new RuntimeException(e);
-                }
-
-                if (shareResult.contains("GOOD")) {
-                    service.newShareAccepted(threadNo, (int) hashrate, timeElapsed, nonce);
-                }
-            }
+            return Integer.parseInt(job[2].trim());
         }
-        catch (RuntimeException e){
-            e.printStackTrace();
+        catch (NumberFormatException e){
+            return -1;
         }
-        finally {
-            try {
-                tcpClient.closeConnection();
-            } catch (IOException ignored) {
-            }
+    }
+
+    /** Sleeps for the given time. Returns false, with the interrupt flag set, if the thread was interrupted. */
+    private static boolean sleep(long millis){
+        try {
+            Thread.sleep(millis);
+            return true;
+        }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 }

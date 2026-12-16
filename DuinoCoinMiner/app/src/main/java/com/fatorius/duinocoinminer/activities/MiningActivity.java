@@ -19,6 +19,8 @@ import com.android.volley.RequestQueue;
 import com.android.volley.toolbox.JsonObjectRequest;
 import com.android.volley.toolbox.Volley;
 import com.fatorius.duinocoinminer.R;
+import com.fatorius.duinocoinminer.infos.HardwareStats;
+import com.fatorius.duinocoinminer.infos.MinerInfo;
 import com.fatorius.duinocoinminer.services.MinerBackgroundService;
 import com.google.android.gms.ads.AdRequest;
 import com.google.android.gms.ads.AdView;
@@ -52,6 +54,7 @@ public class MiningActivity extends AppCompatActivity { //implements UIThreadMet
 
     String ducoUsername;
     String miningKey;
+    String difficulty;
     float efficiency;
     int numberOfMiningThreads;
 
@@ -89,12 +92,17 @@ public class MiningActivity extends AppCompatActivity { //implements UIThreadMet
                     gettingPoolProgress.setVisibility(View.GONE);
 
                     try {
+                        if (response.has("success") && !response.getBoolean("success")) {
+                            throw new JSONException(response.optString("message", "node list unavailable"));
+                        }
+
                         poolName = response.getString("name");
                         poolIp = response.getString("ip");
                         poolPort = response.getInt("port");
                         poolServerName = response.getString("server");
                     } catch (JSONException e) {
-                        throw new RuntimeException(e);
+                        showPoolError("Fail getting mining node: " + e.getMessage());
+                        return;
                     }
 
                     String newMiningText = "Mining node: " + poolName;
@@ -107,6 +115,7 @@ public class MiningActivity extends AppCompatActivity { //implements UIThreadMet
                     miningServiceIntent.putExtra("poolPort", poolPort);
                     miningServiceIntent.putExtra("ducoUsername", ducoUsername);
                     miningServiceIntent.putExtra("ducoMiningKey", miningKey);
+                    miningServiceIntent.putExtra("difficulty", difficulty);
                     miningServiceIntent.putExtra("efficiency", efficiency);
 
                     miningActivity.startForegroundService(miningServiceIntent);
@@ -145,21 +154,25 @@ public class MiningActivity extends AppCompatActivity { //implements UIThreadMet
                             break;
                     }
 
-                    miningNodeDisplay.setText(errorMsg);
-
-                    String stopMiningNewText = "Back";
-
-                    stopMining.setText(stopMiningNewText);
-
-                    stopMining.setOnClickListener(view -> {
-                        SharedPreferences.Editor editor = sharedPreferences.edit();
-                        editor.clear();
-                        editor.apply();
-
-                        finish();
-                    });
+                    showPoolError(errorMsg);
                 }
         );
+    }
+
+    private void showPoolError(String errorMsg){
+        miningNodeDisplay.setText(errorMsg);
+
+        String stopMiningNewText = "Back";
+
+        stopMining.setText(stopMiningNewText);
+
+        stopMining.setOnClickListener(view -> {
+            SharedPreferences.Editor editor = sharedPreferences.edit();
+            editor.clear();
+            editor.apply();
+
+            finish();
+        });
     }
 
     @Override
@@ -180,7 +193,8 @@ public class MiningActivity extends AppCompatActivity { //implements UIThreadMet
         sharedPreferences = getSharedPreferences("com.fatorius.duinocoinminer", MODE_PRIVATE);
         ducoUsername = sharedPreferences.getString("username_value", "---------------------");
         miningKey = sharedPreferences.getString("mining_key_value", "");
-        numberOfMiningThreads = sharedPreferences.getInt("threads_value", 1);
+        difficulty = MinerInfo.sanitizeDifficulty(sharedPreferences.getString("difficulty_value", MinerInfo.DIFFICULTY_LOW));
+        numberOfMiningThreads = HardwareStats.clampMiningThreads(sharedPreferences.getInt("threads_value", 1));
 
         for (int t = 0; t < numberOfMiningThreads; t++){
             threadsHashrate.add(t, 0);
@@ -198,6 +212,14 @@ public class MiningActivity extends AppCompatActivity { //implements UIThreadMet
             public void onReceive(Context context, Intent intent) {
                 if (intent.getAction() != null && intent.getAction().equals(COMMUNICATION_ACTION) && isAppOnFocus) {
                     int threadNo = intent.getIntExtra("threadNo", 0);
+
+                    String message = intent.getStringExtra("message");
+
+                    if (message != null) {
+                        addNewLineFromMiner("Thread " + threadNo + " | " + message);
+                        return;
+                    }
+
                     int hr = intent.getIntExtra("hashrate", 0);
                     int nonceFound = intent.getIntExtra("nonce", 0);
                     float timeElapsed = intent.getFloatExtra("timeElapsed", 0.0f);
@@ -208,9 +230,16 @@ public class MiningActivity extends AppCompatActivity { //implements UIThreadMet
                     updatePercentage();
 
                     String minerNewLine = "Thread " + threadNo + " | Nonce found: " + nonceFound + " | Time elapsed: " + timeElapsed + "s | Hashrate: " + hr;
+
+                    if (intent.getBooleanExtra("isBlock", false)) {
+                        minerNewLine += " | Block found!";
+                    }
+
                     addNewLineFromMiner(minerNewLine);
 
-                    threadsHashrate.add(threadNo, hr);
+                    if (threadNo >= 0 && threadNo < threadsHashrate.size()) {
+                        threadsHashrate.set(threadNo, hr);
+                    }
 
                     int totalHashrate = 0;
                     StringBuilder displayHashratePerThread = new StringBuilder();
@@ -288,8 +317,12 @@ public class MiningActivity extends AppCompatActivity { //implements UIThreadMet
         acceptedSharesTextDisplay.setText(newText);
     }
 
+    // Same mapping as the official PC miner: pause eff/100 seconds every 5000 hashes.
     static float calculateEfficiency(int eff){
-        if (eff >= 90){
+        if (eff >= 99){
+            return 0f;
+        }
+        else if (eff >= 90){
             return 0.005f;
         }
         else if (eff >= 70){

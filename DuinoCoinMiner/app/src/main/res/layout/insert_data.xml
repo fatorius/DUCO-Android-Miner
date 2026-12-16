@@ -46,7 +46,7 @@
             <LinearLayout
                 android:id="@+id/linearLayout"
                 android:layout_width="336dp"
-                android:layout_height="387dp"
+                android:layout_height="wrap_content"
                 android:orientation="vertical">
 
                 <EditText
@@ -128,12 +128,47 @@
                     android:id="@+id/miningThreadsInput"
                     android:layout_width="match_parent"
                     android:layout_height="50dp"
-                    android:layout_marginBottom="248dp"
                     android:ems="10"
                     android:hint="@string/mining_threads_input_hint"
                     android:importantForAutofill="no"
                     android:inputType="number"
                     android:textSize="20sp" />
+
+                <View
+                    android:id="@+id/view4"
+                    android:layout_width="match_parent"
+                    android:layout_height="30dp" />
+
+                <TextView
+                    android:id="@+id/difficultyTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/difficulty_input_hint"
+                    android:textColor="#878787"
+                    android:textSize="16sp" />
+
+                <RadioGroup
+                    android:id="@+id/difficultyInput"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:checkedButton="@+id/difficultyLow"
+                    android:orientation="horizontal">
+
+                    <RadioButton
+                        android:id="@+id/difficultyLow"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="24dp"
+                        android:text="@string/difficulty_low"
+                        android:textSize="18sp" />
+
+                    <RadioButton
+                        android:id="@+id/difficultyMedium"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/difficulty_medium"
+                        android:textSize="18sp" />
+                </RadioGroup>
             </LinearLayout>
 
             <Space

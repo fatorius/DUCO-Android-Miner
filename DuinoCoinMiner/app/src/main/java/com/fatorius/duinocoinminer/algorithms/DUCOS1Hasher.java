@@ -1,32 +1,53 @@
 package com.fatorius.duinocoinminer.algorithms;
 
-import android.os.SystemClock;
-
 public class DUCOS1Hasher {
-    private int lastNonce;
-    private float hashingTimeDeltaSeconds;
+    private static final double NANOS_PER_SECOND = 1_000_000_000.0;
+
+    private boolean lastJobSolved;
+    private double lastElapsedSeconds;
+    private double lastHashrate;
 
     public DUCOS1Hasher(){
     }
 
+    /**
+     * Solves a DUCO-S1 job.
+     *
+     * @return the nonce that solves the job, or -1 if none was found
+     */
     public int mine(String lastHash, String expectedHash, int difficulty, float efficiency){
-        float hashingStartTimeSeconds = SystemClock.elapsedRealtime() / 1000.0f;
+        // nanoTime is monotonic and has nanosecond resolution, so the measured time stays
+        // accurate however long the device has been running.
+        long startNanos = System.nanoTime();
+        int nonce = findNonce(lastHash, expectedHash, difficulty, efficiency);
+        long elapsedNanos = System.nanoTime() - startNanos;
 
-        lastNonce = findNonce(lastHash, expectedHash, difficulty, efficiency);
-        float hashingEndTimeSeconds = SystemClock.elapsedRealtime() / 1000.0f;
+        lastJobSolved = nonce >= 0;
+        lastElapsedSeconds = elapsedNanos / NANOS_PER_SECOND;
 
-        hashingTimeDeltaSeconds = hashingEndTimeSeconds - hashingStartTimeSeconds;
+        // Same formula as the official miners: nonce / elapsed time. Report 0 instead of an
+        // infinite or meaningless value when nothing was found or no time was measured.
+        if (lastJobSolved && elapsedNanos > 0){
+            lastHashrate = nonce * NANOS_PER_SECOND / elapsedNanos;
+        }
+        else {
+            lastHashrate = 0;
+        }
 
-        return lastNonce;
+        return nonce;
     }
 
     public native int findNonce(String lastHash, String expectedHash, int difficulty, float efficiency);
 
-    public float getTimeElapsed(){
-        return hashingTimeDeltaSeconds;
+    public boolean wasLastJobSolved(){
+        return lastJobSolved;
     }
 
-    public float getHashrate(){
-        return lastNonce / (hashingTimeDeltaSeconds);
+    public float getTimeElapsed(){
+        return (float) lastElapsedSeconds;
+    }
+
+    public double getHashrate(){
+        return lastHashrate;
     }
 }

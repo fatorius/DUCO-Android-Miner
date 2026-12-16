@@ -19,13 +19,15 @@ import androidx.core.app.NotificationManagerCompat;
 import com.fatorius.duinocoinminer.R;
 import com.fatorius.duinocoinminer.activities.MiningActivity;
 import com.fatorius.duinocoinminer.activities.ServiceNotificationActivity;
+import com.fatorius.duinocoinminer.infos.HardwareStats;
+import com.fatorius.duinocoinminer.infos.MinerInfo;
 import com.fatorius.duinocoinminer.threads.MiningThread;
 import com.fatorius.duinocoinminer.threads.ServiceCommunicationMethods;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 
 public class MinerBackgroundService extends Service implements ServiceCommunicationMethods {
     public static final String ACTION_STOP_BACKGROUND_MINING = "com.fatorius.duinocoinminer.STOP_BACKGROUND_MINING";
@@ -89,8 +91,12 @@ public class MinerBackgroundService extends Service implements ServiceCommunicat
 
         String ducoUsername = intent.getStringExtra("ducoUsername");
         String ducoMiningKey = intent.getStringExtra("ducoMiningKey");
+        String difficulty = MinerInfo.sanitizeDifficulty(intent.getStringExtra("difficulty"));
 
-        numberOfMiningThreads = intent.getIntExtra("numberOfThreads", 0);
+        numberOfMiningThreads = HardwareStats.clampMiningThreads(intent.getIntExtra("numberOfThreads", 1));
+
+        // One random ID shared by every thread of this session, so the wallet groups them as one miner.
+        int minerId = new Random().nextInt(MinerInfo.MAX_MINER_ID + 1);
 
         int poolPort = intent.getIntExtra("poolPort", 0);
 
@@ -122,13 +128,10 @@ public class MinerBackgroundService extends Service implements ServiceCommunicat
         threadsHashrate = new ArrayList<>();
 
         for (int t = 0; t < numberOfMiningThreads; t++){
-            Thread miningThread;
-
-            try {
-                miningThread = new Thread(new MiningThread(poolIp, poolPort, ducoUsername, ducoMiningKey, efficiency, t, this), MiningThread.MINING_THREAD_NAME_ID);
-            } catch (IOException e) {
-                throw new RuntimeException(e);
-            }
+            Thread miningThread = new Thread(
+                    new MiningThread(poolIp, poolPort, ducoUsername, ducoMiningKey, difficulty, minerId, efficiency, t, this),
+                    MiningThread.MINING_THREAD_NAME_ID
+            );
 
             miningThreads.add(miningThread);
         }
@@ -175,12 +178,27 @@ public class MinerBackgroundService extends Service implements ServiceCommunicat
     }
 
     @Override
-    public void newShareSent() {
+    public synchronized void newShareSent() {
         sentShares++;
     }
 
     @Override
-    public void newShareAccepted(int threadNo, int hashrate, float timeElapsed, int nonce) {
+    public synchronized void newShareRejected(int threadNo, String reason) {
+        minerMessage(threadNo, "Share rejected: " + reason);
+    }
+
+    @Override
+    public void minerMessage(int threadNo, String message) {
+        Intent intent = new Intent(MiningActivity.COMMUNICATION_ACTION);
+
+        intent.putExtra("threadNo", threadNo);
+        intent.putExtra("message", message);
+
+        sendBroadcast(intent);
+    }
+
+    @Override
+    public synchronized void newShareAccepted(int threadNo, int hashrate, float timeElapsed, int nonce, boolean isBlock) {
         acceptedShares++;
 
         acceptedPercetage = (((float) acceptedShares / (float) sentShares)) * 10000;
@@ -192,6 +210,7 @@ public class MinerBackgroundService extends Service implements ServiceCommunicat
         intent.putExtra("hashrate", hashrate);
         intent.putExtra("timeElapsed", timeElapsed);
         intent.putExtra("nonce", nonce);
+        intent.putExtra("isBlock", isBlock);
         intent.putExtra("sharesSent", sentShares);
         intent.putExtra("sharesAccepted", acceptedShares);
 

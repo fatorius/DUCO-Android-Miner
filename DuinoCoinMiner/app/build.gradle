@@ -35,6 +35,7 @@ android {
     buildTypes {
         release {
             buildConfigField "String", "NODE_LIST_URL", '"https://server.duinocoin.com/getPool"'
+            buildConfigField "boolean", "PROTOCOL_LOG", "false"
             debuggable false
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
@@ -43,6 +44,8 @@ android {
             debuggable false
             // Test-only: ./gradlew installDebug -PnodeList=http://10.0.2.2:8089/getPool takes nodes from a local node list.
             buildConfigField "String", "NODE_LIST_URL", "\"${project.findProperty('nodeList') ?: 'https://server.duinocoin.com/getPool'}\""
+            // Logs every line exchanged with the node (mining key hidden): adb logcat -s DucoProtocol
+            buildConfigField "boolean", "PROTOCOL_LOG", "true"
         }
     }
     compileOptions {

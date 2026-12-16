@@ -24,6 +24,30 @@ public class MinerInfo {
         return identifier.isEmpty() ? "Android" : identifier;
     }
 
+    /**
+     * Pause, in hundredths of a second, every 5000 hashes for a mining intensity of 0-100.
+     * Same mapping as the official PC miner.
+     */
+    public static float efficiencyForIntensity(int intensity){
+        if (intensity >= 99){
+            return 0f;
+        }
+        else if (intensity >= 90){
+            return 0.005f;
+        }
+        else if (intensity >= 70){
+            return 0.1f;
+        }
+        else if (intensity >= 50){
+            return 0.8f;
+        }
+        else if (intensity >= 30){
+            return 1.8f;
+        }
+
+        return 3.0f;
+    }
+
     public static String sanitizeDifficulty(String difficulty){
         return DIFFICULTY_MEDIUM.equals(difficulty) ? DIFFICULTY_MEDIUM : DIFFICULTY_LOW;
     }

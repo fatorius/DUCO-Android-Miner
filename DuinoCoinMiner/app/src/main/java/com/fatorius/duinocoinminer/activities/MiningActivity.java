@@ -22,6 +22,9 @@ import com.fatorius.duinocoinminer.R;
 import com.fatorius.duinocoinminer.infos.HardwareStats;
 import com.fatorius.duinocoinminer.infos.MinerInfo;
 import com.fatorius.duinocoinminer.services.MinerBackgroundService;
+import com.fatorius.duinocoinminer.services.MiningConfig;
+import com.fatorius.duinocoinminer.tcp.MiningNode;
+import com.fatorius.duinocoinminer.tcp.NodeProvider;
 import com.google.android.gms.ads.AdRequest;
 import com.google.android.gms.ads.AdView;
 import com.google.android.gms.ads.MobileAds;
@@ -47,10 +50,7 @@ public class MiningActivity extends AppCompatActivity { //implements UIThreadMet
 
     ProgressBar gettingPoolProgress;
 
-    String poolName;
-    String poolIp;
-    int poolPort;
-    String poolServerName;
+    MiningNode node;
 
     String ducoUsername;
     String miningKey;
@@ -73,11 +73,8 @@ public class MiningActivity extends AppCompatActivity { //implements UIThreadMet
     boolean isAppOnFocus;
 
     public static final String COMMUNICATION_ACTION = "com.fatorius.duinocoinminer.COMMUNICATION_ACTION";
-    static final String GET_MINING_POOL_URL = "https://server.duinocoin.com/getPool";
 
     public MiningActivity(){
-        MiningActivity miningActivity = this;
-
         sentShares = 0;
         acceptedShares = 0;
         acceptedPercetage = 100.0f;
@@ -86,53 +83,19 @@ public class MiningActivity extends AppCompatActivity { //implements UIThreadMet
         threadsHashrate = new ArrayList<>();
 
         getMiningPoolRequester = new JsonObjectRequest(
-                Request.Method.GET, GET_MINING_POOL_URL, null,
+                Request.Method.GET, NodeProvider.GET_POOL_URL, null,
 
                 response -> {
                     gettingPoolProgress.setVisibility(View.GONE);
 
                     try {
-                        if (response.has("success") && !response.getBoolean("success")) {
-                            throw new JSONException(response.optString("message", "node list unavailable"));
-                        }
-
-                        poolName = response.getString("name");
-                        poolIp = response.getString("ip");
-                        poolPort = response.getInt("port");
-                        poolServerName = response.getString("server");
+                        node = NodeProvider.parseNode(response);
                     } catch (JSONException e) {
                         showPoolError("Fail getting mining node: " + e.getMessage());
                         return;
                     }
 
-                    String newMiningText = "Mining node: " + poolName;
-                    miningNodeDisplay.setText(newMiningText);
-
-                    Intent miningServiceIntent = new Intent(miningActivity, MinerBackgroundService.class);
-
-                    miningServiceIntent.putExtra("poolIp", poolIp);
-                    miningServiceIntent.putExtra("numberOfThreads", numberOfMiningThreads);
-                    miningServiceIntent.putExtra("poolPort", poolPort);
-                    miningServiceIntent.putExtra("ducoUsername", ducoUsername);
-                    miningServiceIntent.putExtra("ducoMiningKey", miningKey);
-                    miningServiceIntent.putExtra("difficulty", difficulty);
-                    miningServiceIntent.putExtra("efficiency", efficiency);
-
-                    miningActivity.startForegroundService(miningServiceIntent);
-
-                    stopMining.setOnClickListener(view -> {
-                        stopService(miningServiceIntent);
-
-                        Intent intent = new Intent(miningActivity, MinerBackgroundService.class);
-                        intent.setAction(MinerBackgroundService.ACTION_STOP_BACKGROUND_MINING);
-                        startService(intent);
-
-                        SharedPreferences.Editor editor = sharedPreferences.edit();
-                        editor.clear();
-                        editor.apply();
-
-                        finish();
-                    });
+                    startMining();
                 },
 
                 error -> {
@@ -157,6 +120,30 @@ public class MiningActivity extends AppCompatActivity { //implements UIThreadMet
                     showPoolError(errorMsg);
                 }
         );
+    }
+
+    private void startMining(){
+        String newMiningText = "Mining node: " + node.name;
+        miningNodeDisplay.setText(newMiningText);
+
+        // If this session is already mining with the same settings, the service keeps it running.
+        Intent miningServiceIntent = MiningConfig.startIntent(this, ducoUsername, miningKey, difficulty, numberOfMiningThreads, efficiency, node);
+
+        startForegroundService(miningServiceIntent);
+
+        stopMining.setOnClickListener(view -> {
+            stopService(miningServiceIntent);
+
+            Intent intent = new Intent(this, MinerBackgroundService.class);
+            intent.setAction(MinerBackgroundService.ACTION_STOP_BACKGROUND_MINING);
+            startService(intent);
+
+            SharedPreferences.Editor editor = sharedPreferences.edit();
+            editor.clear();
+            editor.apply();
+
+            finish();
+        });
     }
 
     private void showPoolError(String errorMsg){
@@ -190,7 +177,7 @@ public class MiningActivity extends AppCompatActivity { //implements UIThreadMet
 
         gettingPoolProgress = findViewById(R.id.gettingPoolLoading);
 
-        sharedPreferences = getSharedPreferences("com.fatorius.duinocoinminer", MODE_PRIVATE);
+        sharedPreferences = getSharedPreferences(MiningConfig.PREFERENCES_NAME, MODE_PRIVATE);
         ducoUsername = sharedPreferences.getString("username_value", "---------------------");
         miningKey = sharedPreferences.getString("mining_key_value", "");
         difficulty = MinerInfo.sanitizeDifficulty(sharedPreferences.getString("difficulty_value", MinerInfo.DIFFICULTY_LOW));
@@ -202,21 +189,31 @@ public class MiningActivity extends AppCompatActivity { //implements UIThreadMet
 
         int miningIntensity = sharedPreferences.getInt("mining_intensity_value", 0);
 
-        efficiency = calculateEfficiency(miningIntensity);
-
-        requestQueue = Volley.newRequestQueue(this);
-        requestQueue.add(getMiningPoolRequester);
+        efficiency = MinerInfo.efficiencyForIntensity(miningIntensity);
 
         broadcastReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                if (intent.getAction() != null && intent.getAction().equals(COMMUNICATION_ACTION) && isAppOnFocus) {
+                if (intent.getAction() == null || !intent.getAction().equals(COMMUNICATION_ACTION)) {
+                    return;
+                }
+
+                // The node the service really mines on: it may differ from the one this screen fetched.
+                String nodeName = intent.getStringExtra("nodeName");
+
+                if (nodeName != null) {
+                    String newMiningText = "Mining node: " + nodeName;
+                    miningNodeDisplay.setText(newMiningText);
+                }
+
+                if (isAppOnFocus) {
                     int threadNo = intent.getIntExtra("threadNo", 0);
 
                     String message = intent.getStringExtra("message");
 
                     if (message != null) {
-                        addNewLineFromMiner("Thread " + threadNo + " | " + message);
+                        String prefix = threadNo == MinerBackgroundService.SESSION_MESSAGE ? "Miner | " : "Thread " + threadNo + " | ";
+                        addNewLineFromMiner(prefix + message);
                         return;
                     }
 
@@ -265,6 +262,12 @@ public class MiningActivity extends AppCompatActivity { //implements UIThreadMet
 
         AdRequest adRequest = new AdRequest.Builder().build();
         mAdView.loadAd(adRequest);
+
+        // Registered before mining starts, so the service's first messages (such as its node) arrive.
+        registerReceiver(broadcastReceiver, new IntentFilter(COMMUNICATION_ACTION));
+
+        requestQueue = Volley.newRequestQueue(this);
+        requestQueue.add(getMiningPoolRequester);
     }
 
     @Override
@@ -272,9 +275,6 @@ public class MiningActivity extends AppCompatActivity { //implements UIThreadMet
         super.onResume();
 
         isAppOnFocus = true;
-
-        IntentFilter filter = new IntentFilter(COMMUNICATION_ACTION);
-        registerReceiver(broadcastReceiver, filter);
     }
 
     @Override
@@ -282,6 +282,11 @@ public class MiningActivity extends AppCompatActivity { //implements UIThreadMet
         super.onPause();
 
         isAppOnFocus = false;
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
 
         unregisterReceiver(broadcastReceiver);
     }
@@ -315,27 +320,6 @@ public class MiningActivity extends AppCompatActivity { //implements UIThreadMet
         String newText = "Accepted shares: " + acceptedShares + "/" + sentShares + " (" + acceptedPercetage + "%)";
 
         acceptedSharesTextDisplay.setText(newText);
-    }
-
-    // Same mapping as the official PC miner: pause eff/100 seconds every 5000 hashes.
-    static float calculateEfficiency(int eff){
-        if (eff >= 99){
-            return 0f;
-        }
-        else if (eff >= 90){
-            return 0.005f;
-        }
-        else if (eff >= 70){
-            return  0.1f;
-        }
-        else if (eff >= 50){
-            return  0.8f;
-        }
-        else if (eff >= 30) {
-            return 1.8f;
-        }
-
-        return 3.0f;
     }
 
     static String convertHashrate(int hr){

@@ -28,14 +28,21 @@ android {
         }
     }
 
+    buildFeatures {
+        buildConfig true
+    }
+
     buildTypes {
         release {
+            buildConfigField "String", "NODE_LIST_URL", '"https://server.duinocoin.com/getPool"'
             debuggable false
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         debug{
             debuggable false
+            // Test-only: ./gradlew installDebug -PnodeList=http://10.0.2.2:8089/getPool takes nodes from a local node list.
+            buildConfigField "String", "NODE_LIST_URL", "\"${project.findProperty('nodeList') ?: 'https://server.duinocoin.com/getPool'}\""
         }
     }
     compileOptions {

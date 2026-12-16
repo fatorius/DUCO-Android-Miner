@@ -3,6 +3,8 @@ package com.fatorius.duinocoinminer.threads;
 import com.fatorius.duinocoinminer.algorithms.DUCOS1Hasher;
 import com.fatorius.duinocoinminer.infos.MinerInfo;
 import com.fatorius.duinocoinminer.tcp.Client;
+import com.fatorius.duinocoinminer.tcp.MiningNode;
+import com.fatorius.duinocoinminer.tcp.NodeProvider;
 
 import java.io.IOException;
 
@@ -20,9 +22,14 @@ public class MiningThread implements Runnable{
     private static final long NODE_MESSAGE_DELAY_MS = 3_000;
     /** Wait before reconnecting after a connection error. */
     private static final long RECONNECT_DELAY_MS = 10_000;
+    /** Connection failures in a row, without a job in between, before asking for a new node. */
+    private static final int FAILURES_BEFORE_NEW_NODE = 3;
 
-    final String ip;
-    final int port;
+    final NodeProvider nodeProvider;
+
+    /** Connection failures in a row on {@link #lastNode}. */
+    int consecutiveFailures = 0;
+    MiningNode lastNode;
 
     final int threadNo;
 
@@ -35,9 +42,8 @@ public class MiningThread implements Runnable{
 
     final ServiceCommunicationMethods service;
 
-    public MiningThread(String ip, int port, String username, String miningKey, String difficulty, int minerId, float miningEfficiency, int threadNo, ServiceCommunicationMethods service) {
-        this.ip = ip;
-        this.port = port;
+    public MiningThread(NodeProvider nodeProvider, String username, String miningKey, String difficulty, int minerId, float miningEfficiency, int threadNo, ServiceCommunicationMethods service) {
+        this.nodeProvider = nodeProvider;
         this.miningEfficiency = miningEfficiency;
         this.service = service;
         this.threadNo = threadNo;
@@ -59,23 +65,43 @@ public class MiningThread implements Runnable{
     @Override
     public void run() {
         while (!Thread.currentThread().isInterrupted()) {
-            try (Client tcpClient = new Client(ip, port)) {
-                if (threadNo == 0){
-                    service.minerMessage(threadNo, "Connected, node version " + tcpClient.getServerVersion());
+            try {
+                // Follows the shared node, so a node another thread switched to is picked up here too.
+                MiningNode node = nodeProvider.current();
+
+                if (node != lastNode){
+                    consecutiveFailures = 0;
+                }
+                else if (consecutiveFailures >= FAILURES_BEFORE_NEW_NODE){
+                    consecutiveFailures = 0;
+                    node = nodeProvider.replace(node);
                 }
 
-                mine(tcpClient);
+                lastNode = node;
+
+                mineOn(node);
             }
             catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
             catch (IOException | RuntimeException e) {
+                consecutiveFailures++;
                 service.minerMessage(threadNo, "Connection error: " + e.getMessage() + ". Reconnecting in " + (RECONNECT_DELAY_MS / 1000) + "s");
             }
 
             if (!Thread.currentThread().isInterrupted() && !sleep(RECONNECT_DELAY_MS)){
                 return;
             }
+        }
+    }
+
+    private void mineOn(MiningNode node) throws IOException, InterruptedException {
+        try (Client tcpClient = new Client(node.ip, node.port)) {
+            if (threadNo == 0){
+                service.minerMessage(threadNo, "Connected to " + node.name + ", node version " + tcpClient.getServerVersion());
+            }
+
+            mine(tcpClient);
         }
     }
 
@@ -98,6 +124,9 @@ public class MiningThread implements Runnable{
 
                 continue;
             }
+
+            // The node is working: a later failure starts a new count.
+            consecutiveFailures = 0;
 
             String lastBlockHash = job[0];
             String expectedHash = job[1];
